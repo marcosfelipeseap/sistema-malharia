@@ -46,6 +46,8 @@ exports.index = async (req, res) => {
 };
 
 exports.create = async (req, res) => {
+    if (req.user.nivel < 3) return res.redirect('/processos');
+
     let itens = [];
     try {
         itens = await processosService.getAllItensDisponiveis();
@@ -96,6 +98,8 @@ const parseItensFromBody = (body) => {
 };
 
 exports.store = async (req, res) => {
+    if (req.user.nivel < 3) return res.redirect('/processos');
+
     try {
         let { numero_processo, orgao, tipo_demanda, data_entrada, situacao, status, observacao, link_sei } = req.body;
         
@@ -139,6 +143,8 @@ exports.show = async (req, res) => {
 
 exports.storeTermo = async (req, res) => {
     const { id } = req.params;
+    if (req.user.nivel < 3) return res.redirect(`/processos/${id}`);
+
     try {
         const { numero_termo } = req.body;
         const file = req.file;
@@ -157,6 +163,8 @@ exports.storeTermo = async (req, res) => {
 
 exports.destroyTermo = async (req, res) => {
     const { id, termo_id } = req.params;
+    if (req.user.nivel < 3) return res.redirect(`/processos/${id}`);
+
     try {
         await processosService.deleteTermo(termo_id);
         res.redirect(`/processos/${id}`);
@@ -168,6 +176,8 @@ exports.destroyTermo = async (req, res) => {
 
 exports.storeImagem = async (req, res) => {
     const { id } = req.params;
+    if (req.user.nivel < 3) return res.redirect(`/processos/${id}`);
+
     try {
         const file = req.file;
 
@@ -188,6 +198,8 @@ exports.storeImagem = async (req, res) => {
 
 exports.storeItemImagem = async (req, res) => {
     const { id, item_id } = req.params;
+    if (req.user.nivel < 3) return res.redirect(`/processos/${id}`);
+
     try {
         const file = req.file;
 
@@ -208,6 +220,8 @@ exports.storeItemImagem = async (req, res) => {
 
 exports.destroyImagem = async (req, res) => {
     const { id, imagem_id } = req.params;
+    if (req.user.nivel < 3) return res.redirect(`/processos/${id}`);
+
     try {
         await processosService.deleteImagem(imagem_id);
         res.redirect(`/processos/${id}`);
@@ -218,6 +232,8 @@ exports.destroyImagem = async (req, res) => {
 };
 
 exports.edit = async (req, res) => {
+    if (req.user.nivel < 3) return res.redirect(`/processos/${req.params.id}`);
+
     try {
         const { id } = req.params;
         const processo = await processosService.getProcessoById(id);
@@ -233,6 +249,8 @@ exports.edit = async (req, res) => {
 };
 
 exports.update = async (req, res) => {
+    if (req.user.nivel < 3) return res.redirect(`/processos/${req.params.id}`);
+
     try {
         const { id } = req.params;
         let { numero_processo, orgao, tipo_demanda, data_entrada, situacao, status, observacao, link_sei } = req.body;
@@ -274,6 +292,8 @@ exports.update = async (req, res) => {
 };
 
 exports.destroy = async (req, res) => {
+    if (req.user.nivel < 3) return res.redirect('/processos');
+
     try {
         const { id } = req.params;
         await processosService.deleteProcesso(id);

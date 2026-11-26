@@ -147,6 +147,13 @@
                         <i class="bi bi-scissors"></i> Controle de Cortes
                     </a>
                 </li>
+                <% if (user.nivel >= 2) { %>
+                <li class="nav-item">
+                    <a class="nav-link <%= typeof currentPath !== 'undefined' && currentPath.startsWith('/processos') ? 'active' : '' %>" href="/processos">
+                        <i class="bi bi-file-earmark-text"></i> Processos
+                    </a>
+                </li>
+                <% } %>
 
                 <li class="nav-item mt-3">
                     <a class="nav-link" href="/malharias">

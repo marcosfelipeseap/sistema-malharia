@@ -1,10 +1,12 @@
 <div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
     <h1 class="h2">Dashboard de Processos</h1>
-    <div class="btn-toolbar mb-2 mb-md-0">
-        <a href="/processos/create" class="btn btn-primary btn-sm">
-            <i class="bi bi-plus-lg"></i> Novo Processo
-        </a>
-    </div>
+    <% if (user && user.nivel >= 3) { %>
+        <div class="btn-toolbar mb-2 mb-md-0">
+            <a href="/processos/create" class="btn btn-primary btn-sm">
+                <i class="bi bi-plus-lg"></i> Novo Processo
+            </a>
+        </div>
+    <% } %>
 </div>
 
 <div class="card mb-4 shadow-sm border-0 bg-light">
@@ -73,13 +75,15 @@
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end shadow">
                                 <li><a class="dropdown-item" href="/processos/<%= processo.id %>"><i class="bi bi-eye me-2"></i>Ver Detalhes</a></li>
-                                <li><a class="dropdown-item" href="/processos/<%= processo.id %>/edit"><i class="bi bi-pencil me-2"></i>Editar</a></li>
-                                <li><hr class="dropdown-divider"></li>
-                                <li>
-                                    <form action="/processos/<%= processo.id %>/delete" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este processo?');">
-                                        <button type="submit" class="dropdown-item text-danger"><i class="bi bi-trash me-2"></i>Excluir</button>
-                                    </form>
-                                </li>
+                                <% if (user && user.nivel >= 3) { %>
+                                    <li><a class="dropdown-item" href="/processos/<%= processo.id %>/edit"><i class="bi bi-pencil me-2"></i>Editar</a></li>
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li>
+                                        <form action="/processos/<%= processo.id %>/delete" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este processo?');">
+                                            <button type="submit" class="dropdown-item text-danger"><i class="bi bi-trash me-2"></i>Excluir</button>
+                                        </form>
+                                    </li>
+                                <% } %>
                             </ul>
                         </div>
                     </div>
