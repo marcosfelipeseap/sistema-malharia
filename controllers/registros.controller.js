@@ -159,7 +159,7 @@ exports.painelDiario = async (req, res) => {
             minhasMalharias = malhariasCobrar.filter(m => permitidas.includes(m.id));
         }
 
-        let meusRegistros = registrosHoje.filter(r => minhasMalharias.map(m=>m.id).includes(r.malharia_id));
+        let meusRegistros = registrosHoje.filter(r => minhasMalharias.map(m => m.id).includes(r.malharia_id));
         
         // Blindagem contra registros duplicados no mesmo dia
         meusRegistros = removerRegistrosDuplicadosDoMesmoDia(meusRegistros);
@@ -193,9 +193,12 @@ exports.historico = async (req, res) => {
         // Apenas malharias ativas são listadas como pendentes
         let malhariasCobrar = todasMalharias.filter(m => m.ativo !== false);
 
-        const permitidas = req.user.malharias_permitidas || [];
-        malhariasCobrar = malhariasCobrar.filter(m => permitidas.includes(m.id));
-        registros = registros.filter(r => permitidas.includes(r.malharia_id));
+        // Restringe por malharias vinculadas apenas para monitores (coordenador vê todas)
+        if (req.user.cargo === 'monitor') {
+            const permitidas = req.user.malharias_permitidas || [];
+            malhariasCobrar = malhariasCobrar.filter(m => permitidas.includes(m.id));
+            registros = registros.filter(r => permitidas.includes(r.malharia_id));
+        }
 
         // Blindagem contra registros duplicados no mesmo dia
         registros = removerRegistrosDuplicadosDoMesmoDia(registros);

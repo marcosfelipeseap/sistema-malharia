@@ -36,11 +36,9 @@ exports.index = async (req, res) => {
             malharias = malharias.filter(m => permitidas.includes(m.id));
         }
 
-        // CORREÇÃO AQUI: Passando o user explicitamente para a view
         res.render('malharias/index', { title: 'Gerenciar Malharias', malharias, user: req.user });
     } catch (error) {
         console.error(error);
-        // CORREÇÃO AQUI
         res.render('malharias/index', { title: 'Gerenciar Malharias', malharias: [], error: 'Erro ao listar.', user: req.user });
     }
 };
@@ -51,7 +49,6 @@ exports.create = async (req, res) => {
         let maquinarios = [];
         try { maquinarios = await maquinariosService.getAllMaquinas(); } catch (e) { }
 
-        // CORREÇÃO AQUI
         res.render('malharias/create', { title: 'Nova Malharia', unidades: unidades || [], maquinarios: maquinarios || [], user: req.user });
     } catch (error) {
         res.redirect('/malharias');
@@ -96,7 +93,6 @@ exports.edit = async (req, res) => {
         let maquinarios = [];
         try { maquinarios = await maquinariosService.getAllMaquinas(); } catch(e) {}
 
-        // CORREÇÃO AQUI
         res.render('malharias/edit', { title: 'Editar Malharia', malharia, unidades, maquinarios, user: req.user });
     } catch (error) {
         res.redirect('/malharias');
@@ -113,23 +109,36 @@ exports.update = async (req, res) => {
             if (!permitidasStr.includes(String(id))) return res.redirect('/malharias');
         }
 
+        const numInternos = parseInt(num_internos) || 0;
+        const numRemunerados = parseInt(num_internos_remunerados) || 0;
+
+        if (req.user.nivel >= 2 && numRemunerados > numInternos) {
+            throw new Error("O número de internos remunerados não pode ser maior que o total de internos.");
+        }
+
         let listaItens = itensJSON ? JSON.parse(itensJSON) : [];
         const isAtiva = ativo === 'on';
 
         if (req.user.nivel < 3) {
             const malhariaAtual = await malhariasService.getMalhariaById(id);
+            const podeEditarInternos = req.user.nivel >= 2; // Coordenador (nível 2)
+
             await malhariasService.updateMalharia(id, {
-                nome: malhariaAtual.nome, unidade_id: malhariaAtual.unidade_id,
-                responsavel: malhariaAtual.responsavel, num_internos: malhariaAtual.num_internos,
-                num_internos_remunerados: malhariaAtual.num_internos_remunerados,
+                nome: malhariaAtual.nome,
+                unidade_id: malhariaAtual.unidade_id,
+                responsavel: malhariaAtual.responsavel,
+                num_internos: podeEditarInternos ? numInternos : malhariaAtual.num_internos,
+                num_internos_remunerados: podeEditarInternos ? numRemunerados : malhariaAtual.num_internos_remunerados,
                 horario_limite_planejamento: malhariaAtual.horario_limite_planejamento,
                 ativo: malhariaAtual.ativo !== false
             }, listaItens);
         } else {
             await malhariasService.updateMalharia(id, {
-                nome, unidade_id, responsavel,
-                num_internos: parseInt(num_internos) || 0,
-                num_internos_remunerados: parseInt(num_internos_remunerados) || 0,
+                nome,
+                unidade_id,
+                responsavel,
+                num_internos: numInternos,
+                num_internos_remunerados: numRemunerados,
                 horario_limite_planejamento: horario_limite_planejamento || '10:00:00',
                 ativo: isAtiva
             }, listaItens);
