@@ -7,12 +7,63 @@
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
       gap: 15px;
-      margin-bottom: 25px;
+      margin-bottom: 18px;
       background: var(--surface);
       padding: 20px 25px;
       border-radius: 20px;
       border: none;
       box-shadow: var(--shadow);
+    }
+
+    #page5 .filter-dates-container {
+      margin-bottom: 25px;
+      background: var(--surface);
+      padding: 18px 25px;
+      border-radius: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    #page5 .date-range-group {
+      max-width: 480px;
+    }
+
+    #page5 .date-range-group label {
+      font-size: 0.7rem;
+      font-weight: 800;
+      color: var(--text-muted);
+      display: block;
+      margin-bottom: 8px;
+      letter-spacing: 0.3px;
+    }
+
+    #page5 .date-inputs-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    #page5 .date-inputs-row span {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    #page5 .date-filter-input {
+      flex: 1;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-body);
+      color: var(--text-main);
+      font-size: 0.85rem;
+      font-family: inherit;
+      font-weight: 600;
+      outline: none;
+      transition: 0.2s;
+    }
+
+    #page5 .date-filter-input:focus {
+      border-color: var(--primary);
     }
 
     .search-global-container {
@@ -182,6 +233,17 @@
       </div>
   </div>
 
+  <div class="filter-dates-container">
+      <div class="date-range-group">
+          <label>INTERVALO DE PRAZOS E ENTREGAS</label>
+          <div class="date-inputs-row">
+              <input type="date" id="filterDataInicio" class="date-filter-input" onchange="handleProcessosDateFilters()" title="Data inicial">
+              <span>até</span>
+              <input type="date" id="filterDataFim" class="date-filter-input" onchange="handleProcessosDateFilters()" title="Data final">
+          </div>
+      </div>
+  </div>
+
   <div class="process-table-container">
       <table class="process-table">
           <thead>
@@ -211,7 +273,9 @@
     orgao: [], 
     produtosBasicos: [], 
     status: [],
-    searchTerm: "" 
+    searchTerm: "",
+    dataInicio: "",
+    dataFim: ""
   };
 
   const filterMap = [
@@ -226,9 +290,43 @@
     if(!data) return;
     processRawData = data;
     updateAllDropdowns();
-    // A correção principal está aqui: removemos a checagem da classe 'active'
-    // para garantir que a renderização inicial não seja cancelada pelo delay da animação.
     renderPage5();
+  }
+
+  function hasActiveProcessosDateFilter() {
+    return Boolean(p5Filters.dataInicio || p5Filters.dataFim);
+  }
+
+  function isProcessosDateInRange(isoDate, inicio, fim) {
+    if (!isoDate) return false;
+    if (inicio && isoDate < inicio) return false;
+    if (fim && isoDate > fim) return false;
+    return true;
+  }
+
+  function itemMatchesProcessosDateFilters(item) {
+    const { dataInicio, dataFim } = p5Filters;
+    if (!dataInicio && !dataFim) return true;
+
+    const prazoNoPeriodo = isProcessosDateInRange(item.prazoISO, dataInicio, dataFim);
+    const entregaNoPeriodo = (item.datasEntregaISO || []).some(d =>
+      isProcessosDateInRange(d, dataInicio, dataFim)
+    );
+
+    return prazoNoPeriodo || entregaNoPeriodo;
+  }
+
+  function processMatchesProcessosDateFilters(r) {
+    if (!hasActiveProcessosDateFilter()) return true;
+    return (r.itens || []).some(itemMatchesProcessosDateFilters);
+  }
+
+  function handleProcessosDateFilters() {
+    p5Filters.dataInicio = document.getElementById('filterDataInicio')?.value || '';
+    p5Filters.dataFim = document.getElementById('filterDataFim')?.value || '';
+
+    renderPage5();
+    updateAllDropdowns();
   }
 
   function limparFiltrosProcessos() {
@@ -238,11 +336,15 @@
         orgao: [], 
         produtosBasicos: [], 
         status: [],
-        searchTerm: "" 
+        searchTerm: "",
+        dataInicio: "",
+        dataFim: ""
     };
     
-    let globalSearchInput = document.getElementById('globalSearch');
-    if (globalSearchInput) globalSearchInput.value = '';
+    ['globalSearch', 'filterDataInicio', 'filterDataFim'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
     
     updateAllDropdowns();
     renderPage5();
@@ -300,13 +402,17 @@
   }
 
   function buildDropdown(elementId, key) {
+    const arrayKeys = ['nProcesso', 'tipoDemanda', 'orgao', 'produtosBasicos', 'status'];
+
     let availableData = processRawData.filter(r => {
         if (p5Filters.searchTerm) {
             const searchStr = `${r.nProcesso} ${r.orgao} ${(r.produtosBasicos||[]).join(' ')} ${r.tipoDemanda} ${r.obs}`.toLowerCase();
             if (!searchStr.includes(p5Filters.searchTerm)) return false;
         }
-        for (let prop in p5Filters) {
-            if (prop === key || prop === 'searchTerm') continue;
+        if (!processMatchesProcessosDateFilters(r)) return false;
+
+        for (let prop of arrayKeys) {
+            if (prop === key) continue;
             
             if (p5Filters[prop].length > 0) {
                 if (Array.isArray(r[prop])) {
@@ -406,6 +512,8 @@
     if (!tbody) return;
     tbody.innerHTML = '';
 
+    const filtrarPorData = hasActiveProcessosDateFilter();
+
     let filtered = processRawData.filter(r => {
         if (p5Filters.searchTerm) {
             const searchStr = `${r.nProcesso} ${r.orgao} ${(r.produtosBasicos||[]).join(' ')} ${r.tipoDemanda} ${r.obs} ${r.situacao}`.toLowerCase();
@@ -416,6 +524,7 @@
         if (p5Filters.orgao.length && !p5Filters.orgao.includes(r.orgao)) return false;
         if (p5Filters.status.length && !p5Filters.status.includes(r.status)) return false;
         if (p5Filters.produtosBasicos.length && !p5Filters.produtosBasicos.some(p => (r.produtosBasicos||[]).includes(p))) return false;
+        if (filtrarPorData && !processMatchesProcessosDateFilters(r)) return false;
         
         return true;
     });
@@ -425,6 +534,7 @@
     filtered.forEach(r => {
         let rawProc = r.nProcesso ? r.nProcesso.toString() : '';
         let sanitizedProc = rawProc.replace(/\./g, '');
+        let itensExibidos = filtrarPorData ? (r.itens || []).filter(itemMatchesProcessosDateFilters) : (r.itens || []);
 
         if (!groups[sanitizedProc]) {
             groups[sanitizedProc] = {
@@ -450,10 +560,19 @@
             }
         }
         
-        groups[sanitizedProc].items = groups[sanitizedProc].items.concat(r.itens || []);
-        groups[sanitizedProc].totalAutorizado += r.qtdAutorizada || 0;
-        groups[sanitizedProc].totalEntregue += r.qtdEntregue || 0;
-        groups[sanitizedProc].totalFaltante += r.qtdFaltante || 0;
+        groups[sanitizedProc].items = groups[sanitizedProc].items.concat(itensExibidos);
+
+        if (filtrarPorData) {
+            itensExibidos.forEach(it => {
+                groups[sanitizedProc].totalAutorizado += it.qtdAutorizada || 0;
+                groups[sanitizedProc].totalEntregue += it.qtdEntregue || 0;
+                groups[sanitizedProc].totalFaltante += it.qtdFaltante || 0;
+            });
+        } else {
+            groups[sanitizedProc].totalAutorizado += r.qtdAutorizada || 0;
+            groups[sanitizedProc].totalEntregue += r.qtdEntregue || 0;
+            groups[sanitizedProc].totalFaltante += r.qtdFaltante || 0;
+        }
     });
 
     let groupArray = Object.values(groups);
@@ -508,12 +627,16 @@
         trChild.className = 'child-row';
         let childHtml = `<div class="child-content"><table class="prod-table"><thead><tr>
             <th>Produto</th><th>Data Entrada</th><th>Qtd. Solicitada</th><th>Qtd. Autorizada</th><th>Qtd. Entregue</th>
-            <th style="color:var(--danger-text)">Qtd. Faltante</th><th>Prazo</th><th>Situação / Status</th><th>Obs</th>
+            <th style="color:var(--danger-text)">Qtd. Faltante</th><th>Prazo / Entrega</th><th>Situação / Status</th><th>Obs</th>
             </tr></thead><tbody>`;
         
         g.items.forEach(item => {
             let itemStatusClass = getStatusClass(item.status);
             let itemStatusVisual = getVisualStatusName(item.status);
+            let prazoEntregaHtml = `<span style="display:block; font-weight: 600;">${item.prazo}</span>`;
+            if (item.datasEntregaBR && item.datasEntregaBR.length > 0) {
+                prazoEntregaHtml += `<span style="display:block; font-size: 0.75rem; color: var(--success-text); font-weight: 600; margin-top: 3px;">Entrega: ${item.datasEntregaBR.join(', ')}</span>`;
+            }
             
             childHtml += `<tr>
                 <td style="font-weight: 700;">${item.produto}</td>
@@ -522,7 +645,7 @@
                 <td style="font-weight: 800; font-size: 1rem;">${item.qtdAutorizada}</td>
                 <td style="color:var(--success-text); font-weight:800; font-size: 1rem;">${item.qtdEntregue}</td>
                 <td style="color:var(--danger-text); font-weight:800; font-size: 1rem;">${item.qtdFaltante}</td>
-                <td style="font-weight: 600;">${item.prazo}</td>
+                <td>${prazoEntregaHtml}</td>
                 <td>
                     <span style="display:block; font-size: 0.75rem; margin-bottom:6px; font-weight: 600; color:var(--text-muted)">${item.situacao}</span>
                     <span class="pill ${itemStatusClass}" style="font-size: 0.7rem; padding: 4px 8px;">${itemStatusVisual}</span>

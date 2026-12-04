@@ -4,54 +4,112 @@ const TABLE_TERMOS = 'termo_entrega';
 const BUCKET = 'termos';
 const BUCKET_IMG = 'processo_imagens';
 
+async function fetchAllRows(buildQuery, pageSize = 1000) {
+    let allData = [];
+    let from = 0;
+
+    while (true) {
+        const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+
+        allData = allData.concat(data);
+        if (data.length < pageSize) break;
+        from += pageSize;
+    }
+
+    return allData;
+}
+
 exports.getAllItensDisponiveis = async () => {
     const { data } = await supabase.schema('malharia').from('item').select('*').order('nome');
     return data || [];
 };
 
 exports.getAllProcessos = async (busca = '') => {
-    let query = supabase
-        .schema('malharia')
-        .from(TABLE)
-        .select('*, itens:processo_item(*), imagens:processo_imagem(*)') 
-        .order('data_entrada', { ascending: false });
+    const data = await fetchAllRows(() => {
+        let query = supabase
+            .schema('malharia')
+            .from(TABLE)
+            .select('*, itens:processo_item(*), imagens:processo_imagem(*)')
+            .order('data_entrada', { ascending: false });
 
-    if (busca) {
-        const buscaLimpaNumero = busca.replace(/\./g, '');
-        query = query.or(`numero_processo.ilike.%${buscaLimpaNumero}%,orgao.ilike.%${busca}%,situacao.ilike.%${busca}%`);
-    }
+        if (busca) {
+            const buscaLimpaNumero = busca.replace(/\./g, '');
+            query = query.or(`numero_processo.ilike.%${buscaLimpaNumero}%,orgao.ilike.%${busca}%,situacao.ilike.%${busca}%`);
+        }
 
-    const { data, error } = await query;
-    if (error) throw error;
+        return query;
+    });
 
     const processosIds = data.map(p => p.id);
     let producaoRegistada = [];
-    
+    let transferenciasEntregas = [];
+
     if (processosIds.length > 0) {
-        const { data: rData, error: rError } = await supabase
-            .schema('malharia')
-            .from('registro_diario_item')
-            .select(`
-                processo_id,
-                processo_item_id,
-                qtd_produzida,
-                item_id,
-                item:item_id(nome),
-                registro:registro_id (
-                    malharia:malharia_id (nome)
-                )
-            `)
-            .in('processo_id', processosIds);
-            
-        if (!rError && rData) {
-            producaoRegistada = rData;
-        } else if (rError) {
-            console.error("Erro ao buscar a produção dos processos:", rError);
-        }
+        const [prodData, transfData] = await Promise.all([
+            fetchAllRows(() =>
+                supabase
+                    .schema('malharia')
+                    .from('registro_diario_item')
+                    .select(`
+                        processo_id,
+                        processo_item_id,
+                        qtd_produzida,
+                        item_id,
+                        item:item_id(nome),
+                        registro:registro_id (
+                            malharia:malharia_id (nome)
+                        )
+                    `)
+                    .in('processo_id', processosIds)
+            ).catch(err => {
+                console.error("Erro ao buscar a produção dos processos:", err);
+                return [];
+            }),
+            fetchAllRows(() =>
+                supabase
+                    .schema('malharia')
+                    .from('transferencias_estoque')
+                    .select('processo_id, processo_item_id, item_id, quantidade, data_avaliacao, data_transferencia')
+                    .in('processo_id', processosIds)
+                    .eq('status', 'aprovada')
+                    .eq('tipo_destino', 'processo')
+            ).catch(err => {
+                console.error("Erro ao buscar entregas dos processos:", err);
+                return [];
+            })
+        ]);
+
+        producaoRegistada = prodData;
+        transferenciasEntregas = transfData;
     }
 
     const processosComTotais = data.map(p => {
-        const totais = (p.itens || []).reduce((acc, item) => {
+        const transferenciasDesteProcesso = transferenciasEntregas.filter(
+            t => String(t.processo_id) === String(p.id)
+        );
+
+        const itensComEntregas = (p.itens || []).map(item => {
+            const entregasItem = transferenciasDesteProcesso.filter(t => {
+                if (t.processo_item_id) return String(t.processo_item_id) === String(item.id);
+                return String(t.item_id) === String(item.item_id);
+            });
+
+            const datasEntrega = entregasItem
+                .map(t => t.data_avaliacao || t.data_transferencia)
+                .filter(Boolean);
+
+            if (item.data_entrega) datasEntrega.push(item.data_entrega);
+            if (p.data_entrega) datasEntrega.push(p.data_entrega);
+
+            return {
+                ...item,
+                datas_entrega: [...new Set(datasEntrega)]
+            };
+        });
+
+        const totais = itensComEntregas.reduce((acc, item) => {
             return {
                 solicitado: acc.solicitado + (item.qtd_solicitada || 0),
                 autorizado: acc.autorizado + (item.qtd_autorizada || 0),
@@ -61,23 +119,23 @@ exports.getAllProcessos = async (busca = '') => {
         }, { solicitado: 0, autorizado: 0, entregue: 0, faltante: 0 });
 
         let totalFabricado = 0;
-        let detalhesMalharias = {}; 
+        let detalhesMalharias = {};
 
         const producaoDesteProcesso = producaoRegistada.filter(reg => reg.processo_id === p.id);
 
         producaoDesteProcesso.forEach(regItem => {
             const qtd = regItem.qtd_produzida || 0;
             totalFabricado += qtd;
-            
+
             let nomeMalharia = 'Malharia Desconhecida';
             if (regItem.registro && regItem.registro.malharia && regItem.registro.malharia.nome) {
                 nomeMalharia = regItem.registro.malharia.nome;
             }
 
             const nomeItemDb = regItem.item ? regItem.item.nome : 'Item Desconhecido';
-            
+
             // LÓGICA INTELIGENTE DE TAMANHOS PARA O FABRICADO
-            const pItemExato = (p.itens || []).find(i => String(i.id) === String(regItem.processo_item_id));
+            const pItemExato = itensComEntregas.find(i => String(i.id) === String(regItem.processo_item_id));
             let tamanho = '';
             let descricao = '';
 
@@ -87,7 +145,7 @@ exports.getAllProcessos = async (busca = '') => {
                 descricao = pItemExato.descricao ? ` (${pItemExato.descricao})` : '';
             } else {
                 // Registros Antigos (Não têm o ID exato)
-                const itensMesmoId = (p.itens || []).filter(i => String(i.item_id) === String(regItem.item_id));
+                const itensMesmoId = itensComEntregas.filter(i => String(i.item_id) === String(regItem.item_id));
                 if (itensMesmoId.length === 1) {
                     tamanho = itensMesmoId[0].tamanho && itensMesmoId[0].tamanho !== '-' ? ` - Tam: ${itensMesmoId[0].tamanho}` : '';
                     descricao = itensMesmoId[0].descricao ? ` (${itensMesmoId[0].descricao})` : '';
@@ -95,15 +153,15 @@ exports.getAllProcessos = async (busca = '') => {
                     tamanho = ' - Tam: Legado (Misto)';
                 }
             }
-            
+
             const chaveProduto = `${nomeItemDb}${tamanho}${descricao}`;
 
             if (!detalhesMalharias[nomeMalharia]) {
                 detalhesMalharias[nomeMalharia] = { total: 0, produtos: {} };
             }
-            
+
             detalhesMalharias[nomeMalharia].total += qtd;
-            
+
             if (!detalhesMalharias[nomeMalharia].produtos[chaveProduto]) {
                 detalhesMalharias[nomeMalharia].produtos[chaveProduto] = 0;
             }
@@ -116,7 +174,15 @@ exports.getAllProcessos = async (busca = '') => {
         });
         const temImagem = imagensComUrl.length > 0;
 
-        return { ...p, totais, totalFabricado, detalhesMalharias, temImagem, imagens: imagensComUrl };
+        return {
+            ...p,
+            itens: itensComEntregas,
+            totais,
+            totalFabricado,
+            detalhesMalharias,
+            temImagem,
+            imagens: imagensComUrl
+        };
     });
 
     return processosComTotais;
@@ -134,7 +200,7 @@ exports.getProcessoById = async (id) => {
         const { data } = supabase.storage.from(BUCKET).getPublicUrl(t.caminho_arquivo);
         return { ...t, url_publica: data.publicUrl };
     });
-    
+
     const imagensComUrl = (imagens || []).map(img => {
         const { data } = supabase.storage.from(BUCKET_IMG).getPublicUrl(img.caminho_arquivo);
         return { ...img, url_publica: data.publicUrl };
@@ -145,34 +211,36 @@ exports.getProcessoById = async (id) => {
 
     let totalFabricadoGeral = 0;
     const detalhesMalharias = {};
-    
+
     try {
-        const { data: producao } = await supabase
-            .schema('malharia')
-            .from('registro_diario_item')
-            .select(`
-                processo_item_id,
-                qtd_produzida,
-                item_id,
-                item:item_id(nome),
-                registro:registro_id (
-                    malharia:malharia_id (nome)
-                )
-            `)
-            .eq('processo_id', id);
+        const producao = await fetchAllRows(() =>
+            supabase
+                .schema('malharia')
+                .from('registro_diario_item')
+                .select(`
+                    processo_item_id,
+                    qtd_produzida,
+                    item_id,
+                    item:item_id(nome),
+                    registro:registro_id (
+                        malharia:malharia_id (nome)
+                    )
+                `)
+                .eq('processo_id', id)
+        );
 
         if (producao) {
             producao.forEach(regItem => {
                 const qtd = regItem.qtd_produzida || 0;
                 totalFabricadoGeral += qtd;
-                
+
                 let nomeMalharia = 'Malharia Desconhecida';
                 if (regItem.registro && regItem.registro.malharia && regItem.registro.malharia.nome) {
                     nomeMalharia = regItem.registro.malharia.nome;
                 }
-                
+
                 const nomeItemDb = regItem.item ? regItem.item.nome : 'Item Desconhecido';
-                
+
                 // LÓGICA INTELIGENTE DE TAMANHOS PARA O FABRICADO NA TELA SHOW
                 const pItemExato = (itens || []).find(i => String(i.id) === String(regItem.processo_item_id));
                 let tamanho = '';
@@ -190,37 +258,38 @@ exports.getProcessoById = async (id) => {
                         tamanho = ' - Tam: Legado (Misto)';
                     }
                 }
-                
+
                 const chaveProduto = `${nomeItemDb}${tamanho}${descricao}`;
 
                 if (!detalhesMalharias[nomeMalharia]) {
                     detalhesMalharias[nomeMalharia] = { total: 0, produtos: {} };
                 }
-                
+
                 detalhesMalharias[nomeMalharia].total += qtd;
-                
+
                 if (!detalhesMalharias[nomeMalharia].produtos[chaveProduto]) {
                     detalhesMalharias[nomeMalharia].produtos[chaveProduto] = 0;
                 }
                 detalhesMalharias[nomeMalharia].produtos[chaveProduto] += qtd;
             });
         }
-    } catch(err) {
+    } catch (err) {
         console.error('Erro ao buscar fabricado:', err);
     }
 
     let transferencias = [];
     try {
-        const { data } = await supabase
-            .schema('malharia')
-            .from('transferencias_estoque')
-            .select('*')
-            .eq('processo_id', id)
-            .eq('status', 'aprovada')
-            .eq('tipo_destino', 'processo') 
-            .order('data_avaliacao', { ascending: false });
-        transferencias = data || [];
-    } catch(err) {
+        transferencias = await fetchAllRows(() =>
+            supabase
+                .schema('malharia')
+                .from('transferencias_estoque')
+                .select('*')
+                .eq('processo_id', id)
+                .eq('status', 'aprovada')
+                .eq('tipo_destino', 'processo')
+                .order('data_avaliacao', { ascending: false })
+        );
+    } catch (err) {
         console.error('Erro ao buscar historico de estoque:', err);
     }
 
@@ -233,7 +302,7 @@ exports.getProcessoById = async (id) => {
             if (t.processo_item_id) return String(t.processo_item_id) === String(item.id);
             return String(t.item_id) === String(item.item_id);
         });
-        
+
         let qtdPeloEstoque = 0;
         const historicoFormatado = historicoDesseItem.map(t => {
             qtdPeloEstoque += parseInt(t.quantidade);
@@ -256,13 +325,13 @@ exports.getProcessoById = async (id) => {
         };
     });
 
-    return { 
-        ...processo, 
-        itens: itensComHistorico, 
-        termos: termosComUrl, 
-        imagens: imagensGerais, 
+    return {
+        ...processo,
+        itens: itensComHistorico,
+        termos: termosComUrl,
+        imagens: imagensGerais,
         total_fabricado: totalFabricadoGeral,
-        detalhesMalharias: detalhesMalharias 
+        detalhesMalharias: detalhesMalharias
     };
 };
 
@@ -390,15 +459,15 @@ exports.registrarEntregaDeEstoque = async (processoId, processoItemId, itemId, q
     let query = supabase.schema('malharia').from('processo_item')
         .select('id, qtd_entregue, qtd_autorizada, qtd_faltante')
         .eq('processo_id', processoId);
-        
+
     if (processoItemId) {
         query = query.eq('id', processoItemId);
     } else {
         query = query.eq('item_id', itemId);
     }
-    
+
     const { data: itens, error } = await query;
-        
+
     if (error || !itens || itens.length === 0) return;
 
     const item = itens[0];
@@ -412,13 +481,13 @@ exports.registrarEntregaDeEstoque = async (processoId, processoItemId, itemId, q
 
 exports.createImagem = async (processoId, itemId, fileBuffer, fileName, mimeType) => {
     const path = `processos_imgs/${processoId}/${Date.now()}_${fileName}`;
-    
+
     const { error: uploadError } = await supabase.storage.from(BUCKET_IMG).upload(path, fileBuffer, { contentType: mimeType, upsert: false });
     if (uploadError) throw new Error(`Erro no upload da imagem: ${uploadError.message}`);
 
     const { data, error: dbError } = await supabase.schema('malharia').from('processo_imagem').insert([{
         processo_id: processoId,
-        processo_item_id: itemId || null, 
+        processo_item_id: itemId || null,
         nome_arquivo: fileName,
         caminho_arquivo: path,
         tipo_arquivo: mimeType
@@ -441,6 +510,6 @@ exports.deleteImagem = async (imagemId) => {
 
     const { error: dbError } = await supabase.schema('malharia').from('processo_imagem').delete().eq('id', imagemId);
     if (dbError) throw dbError;
-    
+
     return true;
 };

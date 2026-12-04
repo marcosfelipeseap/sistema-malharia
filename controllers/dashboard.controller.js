@@ -239,7 +239,7 @@ async function construirPayloadDashboard() {
                     id: m.id,
                     nome: m.nome,
                     remunerados: m.remunerados || 0,
-                    ativo: m.ativo !== false // Adicionamos a checagem de inatividade aqui
+                    ativo: m.ativo !== false
                 });
             });
         }
@@ -318,11 +318,26 @@ async function construirPayloadDashboard() {
         const formatDateBR = (dateStr) => {
             if (!dateStr) return '-';
             try {
-                let clean = dateStr.toString().split('T')[0];
+                let clean = dateStr.toString().split('T')[0].split(' ')[0];
                 let parts = clean.split('-');
                 if (parts.length === 3) { return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}/${parts[0]}`; }
                 return dateStr;
             } catch(e) { return dateStr; }
+        };
+
+        const toISODate = (dateStr) => {
+            if (!dateStr) return '';
+            try {
+                const clean = dateStr.toString().trim().split('T')[0].split(' ')[0];
+                if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+                if (clean.includes('/')) {
+                    const parts = clean.split('/');
+                    if (parts.length === 3) {
+                        return `${parts[2].substring(0, 4)}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+                    }
+                }
+                return '';
+            } catch (e) { return ''; }
         };
 
         const processosMapeados = [];
@@ -337,6 +352,15 @@ async function construirPayloadDashboard() {
                 const descItem = i.descricao ? ` (${i.descricao})` : '';
                 const tamItem = (i.tamanho && i.tamanho !== '-') ? ` [Tam: ${i.tamanho}]` : '';
                 const strPrazo = formatDateBR(i.data_prazo);
+                const prazoISO = toISODate(i.data_prazo);
+
+                const datasEntregaISO = [...new Set(
+                    (Array.isArray(i.datas_entrega) ? i.datas_entrega : [])
+                        .map(toISODate)
+                        .filter(Boolean)
+                )].sort();
+                const datasEntregaBR = datasEntregaISO.map(formatDateBR);
+
                 const qtdSol = i.qtd_solicitada || 0;
                 const qtdEnt = i.qtd_entregue || 0;
                 const qtdFaltante = i.qtd_faltante || 0;
@@ -351,10 +375,37 @@ async function construirPayloadDashboard() {
                     cronogramaDataMap[chCrono].totalPendente += qtdFaltante;
                 }
 
-                return { produto: `${nomeItem}${descItem}${tamItem}`, dataEntrada: formatDateBR(p.data_entrada), qtdSolicitada: qtdSol, qtdAutorizada: i.qtd_autorizada || 0, qtdEntregue: qtdEnt, qtdFaltante: qtdFaltante, prazo: strPrazo, situacao: p.situacao || 'Pendente', status: statusItem, obs: p.observacao || '-' };
+                return {
+                    produto: `${nomeItem}${descItem}${tamItem}`,
+                    dataEntrada: formatDateBR(p.data_entrada),
+                    qtdSolicitada: qtdSol,
+                    qtdAutorizada: i.qtd_autorizada || 0,
+                    qtdEntregue: qtdEnt,
+                    qtdFaltante: qtdFaltante,
+                    prazo: strPrazo,
+                    prazoISO: prazoISO,
+                    datasEntregaISO: datasEntregaISO,
+                    datasEntregaBR: datasEntregaBR,
+                    situacao: p.situacao || 'Pendente',
+                    status: statusItem,
+                    obs: p.observacao || '-'
+                };
             });
 
-            processosMapeados.push({ nProcesso: p.numero_processo || '', tipoDemanda: p.tipo_demanda || 'Geral', orgao: p.orgao || 'Órgão não especificado', produtosBasicos: [...produtosBasicosSet], status: p.status || 'Entrega não iniciada', situacao: p.situacao || 'Pendente', linkSei: p.link_sei || '', obs: p.observacao || '', qtdAutorizada: p.totais ? p.totais.autorizado : 0, qtdEntregue: p.totais ? p.totais.entregue : 0, qtdFaltante: p.totais ? p.totais.faltante : 0, itens: itensFormatados });
+            processosMapeados.push({
+                nProcesso: p.numero_processo || '',
+                tipoDemanda: p.tipo_demanda || 'Geral',
+                orgao: p.orgao || 'Órgão não especificado',
+                produtosBasicos: [...produtosBasicosSet],
+                status: p.status || 'Entrega não iniciada',
+                situacao: p.situacao || 'Pendente',
+                linkSei: p.link_sei || '',
+                obs: p.observacao || '',
+                qtdAutorizada: p.totais ? p.totais.autorizado : 0,
+                qtdEntregue: p.totais ? p.totais.entregue : 0,
+                qtdFaltante: p.totais ? p.totais.faltante : 0,
+                itens: itensFormatados
+            });
         });
 
         dashboardCache.payload = {
